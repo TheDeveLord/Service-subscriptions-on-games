@@ -32,6 +32,29 @@ COVER_COLORS = [
     (100, 40, 100), (40, 60, 120), (120, 80, 40), (50, 90, 110),
 ]
 
+def apply_white_style(root):
+    """Белый фон главного окна и ttk-виджетов (убирает серый «clam»)."""
+    root.configure(bg="white")
+    try:
+        style = ttk.Style(root)
+        style.theme_use("clam")
+        for name in (
+            ".", "TFrame", "TLabel", "TButton", "TEntry", "TCombobox",
+            "TCheckbutton", "TRadiobutton", "TLabelframe", "TLabelframe.Label",
+            "TNotebook", "TNotebook.Tab", "Treeview", "TScrollbar", "TSeparator",
+        ):
+            try:
+                style.configure(name, background="white")
+            except Exception:
+                pass
+        style.configure("Treeview", fieldbackground="white", background="white")
+        style.configure("TEntry", fieldbackground="white")
+        style.configure("TCombobox", fieldbackground="white")
+        style.map("TCombobox", fieldbackground=[("readonly", "white")])
+        style.configure("TButton", background="#f0f0f0")
+    except Exception:
+        pass
+
 def get_connection():
     return mysql.connector.connect(**DB_CONFIG)
 
@@ -77,9 +100,17 @@ def init_db():
         need_recreate = True
 
     if need_recreate:
-        for tbl in ("payments", "subscriptions", "tariff_games", "games", "tariffs",
-                    "clients", "staff", "genres", "platforms"):
+        # Отключаем проверки FK, чтобы удалить таблицы в любом порядке
+        # (в т.ч. старые staff_clients / client_staff и т.п.)
+        cur.execute("SET FOREIGN_KEY_CHECKS = 0")
+        for tbl in (
+            "payments", "subscriptions", "tariff_games",
+            "client_staff", "staff_clients",
+            "games", "tariffs", "clients", "staff",
+            "genres", "platforms",
+        ):
             cur.execute(f"DROP TABLE IF EXISTS `{tbl}`")
+        cur.execute("SET FOREIGN_KEY_CHECKS = 1")
         conn.commit()
 
     cur.execute("""
@@ -206,22 +237,16 @@ def init_db():
     """)
 
     cur.execute("""
-        CREATE TABLE client_staff (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        client_id INT NOT NULL,
-        staff_id INT NOT NULL,
-        assigned_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-
-        FOREIGN KEY (client_id)
-            REFERENCES clients(id)
-            ON DELETE CASCADE
-            ON UPDATE CASCADE,
-
-        FOREIGN KEY (staff_id)
-            REFERENCES staff(id)
-            ON DELETE CASCADE
-            ON UPDATE CASCADE
-    );
+        CREATE TABLE IF NOT EXISTS client_staff (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            client_id INT NOT NULL,
+            staff_id INT NOT NULL,
+            assigned_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (client_id) REFERENCES clients(id)
+                ON DELETE CASCADE ON UPDATE CASCADE,
+            FOREIGN KEY (staff_id) REFERENCES staff(id)
+                ON DELETE CASCADE ON UPDATE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     """)
 
     cur.execute("SELECT COUNT(*) AS c FROM genres")
@@ -438,9 +463,10 @@ def get_platform_id(name: str, create: bool = True):
 class LoginWindow:
     def __init__(self, root):
         self.root = root
-        root.title("Сервис подписки на игры — Вход")
+        root.title("Сервис подписки на игры - Вход")
         root.geometry(f"{WINDOW_W}x{WINDOW_H}")
         root.minsize(900, 600)
+        apply_white_style(root)
         self._center()
 
         card = ttk.Frame(root, padding=40)
@@ -503,9 +529,10 @@ class App:
         self.root = root
         self.user = user
         self.is_admin = user["role"] == "admin"
-        root.title(f"Сервис подписки на игры — ({user['role']})")
+        root.title(f"Сервис подписки на игры - ({user['role']})")
         root.geometry(f"{WINDOW_W}x{WINDOW_H}")
         root.minsize(900, 600)
+        apply_white_style(root)
         self._center()
 
         # Навигация
@@ -557,7 +584,7 @@ class App:
         center = ttk.Frame(f)
         center.pack(expand=True)
 
-        ttk.Label(center, text="Одна подписка — сотни игр",
+        ttk.Label(center, text="Одна подписка - сотни игр",
                   font=("Arial", 24, "bold")).pack(pady=(30, 16))
         ttk.Button(center, text="Оформить подписку",
                    command=self.show_clients).pack(ipadx=28, ipady=10)
@@ -583,7 +610,7 @@ class App:
 
         role_lbl = ttk.Label(
             f,
-            text=f"{self.user['full_name']}  —  роль: {self.user['role']}",
+            text=f"{self.user['full_name']}  -  роль: {self.user['role']}",
             font=("Arial", 9), foreground="gray",
         )
         role_lbl.place(relx=1.0, rely=1.0, anchor=tk.SE, x=-8, y=-4)
@@ -633,7 +660,7 @@ class App:
         # Карточки
         right = ttk.Frame(f)
         right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self._canvas = tk.Canvas(right, highlightthickness=0)
+        self._canvas = tk.Canvas(right, highlightthickness=0, bg="white")
         sb = ttk.Scrollbar(right, orient=tk.VERTICAL, command=self._canvas.yview)
         self._canvas.configure(yscrollcommand=sb.set)
         sb.pack(side=tk.RIGHT, fill=tk.Y)
@@ -842,7 +869,7 @@ class App:
         for t in all_tariffs:
             v = tk.BooleanVar(value=(t["id"] in selected_ids))
             tariff_vars[t["id"]] = v
-            label = f"{t['name']} — {float(t['price']):.0f} ₽ / {t['duration_days']} дн."
+            label = f"{t['name']} - {float(t['price']):.0f} ₽ / {t['duration_days']} дн."
             ttk.Checkbutton(tf, text=label, variable=v).pack(anchor=tk.W)
 
         def save():
@@ -958,23 +985,48 @@ class App:
         self._cstart.insert(0, datetime.now().strftime("%Y-%m-%d"))
         self._cstart.grid(row=6, column=1, sticky=tk.EW, pady=2)
 
+        ttk.Label(right, text="Скидка, %").grid(row=7, column=0, sticky=tk.W, pady=2)
+        self._cdiscount = ttk.Entry(right, width=30)
+        self._cdiscount.insert(0, "0")
+        self._cdiscount.grid(row=7, column=1, sticky=tk.EW, pady=2)
+
         bf = ttk.Frame(right)
-        bf.grid(row=7, column=0, columnspan=2, pady=10)
+        bf.grid(row=8, column=0, columnspan=2, pady=10)
         ttk.Button(bf, text="Сохранить клиента", command=self._save_client).pack(
             side=tk.LEFT, padx=3)
         ttk.Button(bf, text="Оформить подписку", command=self._create_sub).pack(
             side=tk.LEFT, padx=3)
 
         ttk.Label(right, text="История подписок:").grid(
-            row=8, column=0, columnspan=2, sticky=tk.W, pady=(8, 2))
+            row=9, column=0, columnspan=2, sticky=tk.W, pady=(8, 2))
         self._stree = ttk.Treeview(
-            right, columns=("id", "tariff", "start", "end", "price", "status"),
-            show="headings", height=6)
-        for c, t, w in [("id", "ID", 35), ("tariff", "Тариф", 100), ("start", "Начало", 85),
-                        ("end", "Конец", 85), ("price", "Сумма", 70), ("status", "Статус", 70)]:
+            right, columns=("id", "tariff", "start", "end", "price", "status", "days"),
+            show="headings", height=5)
+        for c, t, w in [("id", "ID", 30), ("tariff", "Тариф", 90), ("start", "Начало", 80),
+                        ("end", "Конец", 80), ("price", "Сумма", 65), ("status", "Статус", 70),
+                        ("days", "Ост.дн.", 55)]:
             self._stree.heading(c, text=t)
             self._stree.column(c, width=w)
-        self._stree.grid(row=9, column=0, columnspan=2, sticky=tk.EW)
+        self._stree.grid(row=10, column=0, columnspan=2, sticky=tk.EW)
+
+        sbf = ttk.Frame(right)
+        sbf.grid(row=11, column=0, columnspan=2, pady=4)
+        ttk.Button(sbf, text="Отменить подписку", command=self._cancel_sub).pack(
+            side=tk.LEFT, padx=2)
+        if self.is_admin:
+            ttk.Button(sbf, text="Удалить подписку", command=self._delete_sub).pack(
+                side=tk.LEFT, padx=2)
+
+        ttk.Label(right, text="История платежей:").grid(
+            row=12, column=0, columnspan=2, sticky=tk.W, pady=(8, 2))
+        self._ptree = ttk.Treeview(
+            right, columns=("id", "date", "amount", "method", "note"),
+            show="headings", height=4)
+        for c, t, w in [("id", "ID", 35), ("date", "Дата", 120), ("amount", "Сумма", 80),
+                        ("method", "Способ", 90), ("note", "Заметка", 120)]:
+            self._ptree.heading(c, text=t)
+            self._ptree.column(c, width=w)
+        self._ptree.grid(row=13, column=0, columnspan=2, sticky=tk.EW)
         right.columnconfigure(1, weight=1)
 
         self._sel_cid = None
@@ -986,7 +1038,7 @@ class App:
             "WHERE is_active=1 ORDER BY price"
         )
         self._ctariff["values"] = [
-            f"{t['name']} — {float(t['price']):.0f} ₽ / {t['duration_days']} дн."
+            f"{t['name']} - {float(t['price']):.0f} ₽ / {t['duration_days']} дн."
             for t in self._tariffs
         ]
         if self._tariffs:
@@ -1005,7 +1057,10 @@ class App:
         self._cnotes.delete("1.0", tk.END)
         self._cstart.delete(0, tk.END)
         self._cstart.insert(0, datetime.now().strftime("%Y-%m-%d"))
+        self._cdiscount.delete(0, tk.END)
+        self._cdiscount.insert(0, "0")
         self._stree.delete(*self._stree.get_children())
+        self._ptree.delete(*self._ptree.get_children())
         for item in self._ctree.selection():
             self._ctree.selection_remove(item)
         self._cname.focus()
@@ -1027,6 +1082,7 @@ class App:
             self._cnotes.delete("1.0", tk.END)
             self._cnotes.insert("1.0", cl["notes"] or "")
         self._stree.delete(*self._stree.get_children())
+        today = datetime.now().date()
         for r in fetchall("""
             SELECT s.id, t.name, s.start_date, s.end_date, s.total_price, s.status
             FROM subscriptions s
@@ -1037,12 +1093,36 @@ class App:
             st = r["status"]
             if st == "active" and not is_active(r["start_date"], r["end_date"]):
                 st = "expired"
+                # синхронизируем статус в БД
+                execute("UPDATE subscriptions SET status='expired' WHERE id=%s", (r["id"],))
             sd = r["start_date"]
             ed = r["end_date"]
             sd = sd.strftime("%Y-%m-%d") if hasattr(sd, "strftime") else str(sd)[:10]
             ed = ed.strftime("%Y-%m-%d") if hasattr(ed, "strftime") else str(ed)[:10]
+            try:
+                ed_date = ed if isinstance(ed, str) else str(ed)[:10]
+                end_d = datetime.strptime(ed_date, "%Y-%m-%d").date()
+                days_left = (end_d - today).days if st == "active" else 0
+                if days_left < 0:
+                    days_left = 0
+            except Exception:
+                days_left = ""
             self._stree.insert("", tk.END, values=(
-                r["id"], r["name"], sd, ed, f"{float(r['total_price']):.2f}", st))
+                r["id"], r["name"], sd, ed, f"{float(r['total_price']):.2f}", st, days_left))
+
+        self._ptree.delete(*self._ptree.get_children())
+        for r in fetchall("""
+            SELECT p.id, p.payment_date, p.amount, p.method, p.note
+            FROM payments p
+            JOIN subscriptions s ON s.id = p.subscription_id
+            WHERE s.client_id = %s
+            ORDER BY p.payment_date DESC
+        """, (cid,)):
+            pd = r["payment_date"]
+            pd = pd.strftime("%Y-%m-%d %H:%M") if hasattr(pd, "strftime") else str(pd)[:16]
+            self._ptree.insert("", tk.END, values=(
+                r["id"], pd, f"{float(r['amount']):.2f}",
+                r["method"] or "", (r["note"] or "")[:40]))
 
     def _save_client(self):
         name = self._cname.get().strip()
@@ -1080,18 +1160,66 @@ class App:
         except ValueError:
             messagebox.showwarning("Ошибка", "Неверный формат даты (ГГГГ-ММ-ДД)")
             return
+        try:
+            discount = float(self._cdiscount.get().replace(",", ".").strip() or "0")
+        except ValueError:
+            messagebox.showwarning("Ошибка", "Скидка должна быть числом")
+            return
+        if discount < 0 or discount > 100:
+            messagebox.showwarning("Ошибка", "Скидка должна быть от 0 до 100 %")
+            return
         end = calc_end(start, t["duration_days"])
 
-        price = float(t["price"]) * (1 - 0 / 100)
+        # total_price = base_price * (1 - discount / 100)
+        price = float(t["price"]) * (1 - discount / 100)
+        note = f"скидка {discount:.0f}%" if discount else None
         sub_id = execute(
             "INSERT INTO subscriptions (client_id, tariff_id, start_date, end_date, "
             "total_price, status, created_by) VALUES (%s,%s,%s,%s,%s,'active',%s)",
             (self._sel_cid, t["id"], start, end, price, self.user["id"]))
         execute(
-            "INSERT INTO payments (subscription_id, amount, method) VALUES (%s,%s,%s)",
-            (sub_id, price, "наличные"))
-        messagebox.showinfo("Успех", f"Подписка до {end}\nСумма: {price:.2f} ₽")
+            "INSERT INTO payments (subscription_id, amount, method, note) VALUES (%s,%s,%s,%s)",
+            (sub_id, price, "наличные", note))
+        msg = f"Подписка до {end}\nСумма: {price:.2f} ₽"
+        if discount:
+            msg += f" (скидка {discount:.0f}%)"
+        messagebox.showinfo("Успех", msg)
         self._on_client()
+
+    def _cancel_sub(self):
+        sel = self._stree.selection()
+        if not sel:
+            messagebox.showinfo("Инфо", "Выберите подписку")
+            return
+        sid = self._stree.item(sel[0])["values"][0]
+        status = self._stree.item(sel[0])["values"][5]
+        if status == "cancelled":
+            messagebox.showinfo("Инфо", "Подписка уже отменена")
+            return
+        if not messagebox.askyesno("Подтверждение", "Отменить выбранную подписку?"):
+            return
+        execute("UPDATE subscriptions SET status='cancelled' WHERE id=%s", (sid,))
+        messagebox.showinfo("Успех", "Подписка отменена")
+        if self._sel_cid:
+            self._on_client()
+
+    def _delete_sub(self):
+        if not self.is_admin:
+            return
+        sel = self._stree.selection()
+        if not sel:
+            messagebox.showinfo("Инфо", "Выберите подписку")
+            return
+        sid = self._stree.item(sel[0])["values"][0]
+        if not messagebox.askyesno(
+            "Подтверждение",
+            "Удалить подписку и связанные платежи? Это действие необратимо."
+        ):
+            return
+        execute("DELETE FROM subscriptions WHERE id=%s", (sid,))
+        messagebox.showinfo("Успех", "Подписка удалена")
+        if self._sel_cid:
+            self._on_client()
 
     def _del_client(self):
         sel = self._ctree.selection()
@@ -1232,9 +1360,12 @@ class App:
         ]):
             ttk.Label(right, text=lbl).grid(row=i, column=0, sticky=tk.W, pady=4)
             w.grid(row=i, column=1, pady=4)
+        self._tactive = tk.BooleanVar(value=True)
+        ttk.Label(right, text="Активен").grid(row=4, column=0, sticky=tk.W, pady=4)
+        ttk.Checkbutton(right, variable=self._tactive).grid(row=4, column=1, sticky=tk.W, pady=4)
         self._edit_tid = None
         ttk.Button(right, text="Сохранить", command=self._save_tar).grid(
-            row=4, column=0, columnspan=2, pady=12)
+            row=5, column=0, columnspan=2, pady=12)
         self._refresh_tars()
 
     def _refresh_tars(self):
@@ -1260,6 +1391,7 @@ class App:
             self._tdays.insert(0, str(t["duration_days"]))
             self._tdesc.delete("1.0", tk.END)
             self._tdesc.insert("1.0", t["description"] or "")
+            self._tactive.set(bool(t["is_active"]))
 
     def _save_tar(self):
         name = self._tname.get().strip()
@@ -1273,20 +1405,22 @@ class App:
             messagebox.showwarning("Ошибка", "Проверьте введённые данные")
             return
         desc = self._tdesc.get("1.0", tk.END).strip()
+        active = 1 if self._tactive.get() else 0
         if self._edit_tid:
             execute(
                 "UPDATE tariffs SET name=%s, price=%s, duration_days=%s, "
-                "description=%s WHERE id=%s",
-                (name, price, days, desc, self._edit_tid))
+                "description=%s, is_active=%s WHERE id=%s",
+                (name, price, days, desc, active, self._edit_tid))
         else:
             execute(
-                "INSERT INTO tariffs (name, price, duration_days, description) "
-                "VALUES (%s,%s,%s,%s)",
-                (name, price, days, desc))
+                "INSERT INTO tariffs (name, price, duration_days, description, is_active) "
+                "VALUES (%s,%s,%s,%s,%s)",
+                (name, price, days, desc, active))
         self._edit_tid = None
         for e in (self._tname, self._tprice, self._tdays):
             e.delete(0, tk.END)
         self._tdesc.delete("1.0", tk.END)
+        self._tactive.set(True)
         messagebox.showinfo("Успех", "Тариф сохранён")
         self._refresh_tars()
 
@@ -1335,7 +1469,22 @@ class App:
         ttk.Label(left, text="По:").pack(anchor=tk.W)
         self._rto = ttk.Entry(left, width=14)
         self._rto.insert(0, datetime.now().strftime("%Y-%m-%d"))
-        self._rto.pack(anchor=tk.W, pady=(0, 12))
+        self._rto.pack(anchor=tk.W, pady=(0, 8))
+
+        ttk.Label(left, text="Тариф:").pack(anchor=tk.W)
+        self._rtariff = ttk.Combobox(left, state="readonly", width=26)
+        tariffs = fetchall("SELECT id, name FROM tariffs ORDER BY price")
+        self._rtariff_map = {t["name"]: t["id"] for t in tariffs}
+        self._rtariff["values"] = ["Все"] + [t["name"] for t in tariffs]
+        self._rtariff.set("Все")
+        self._rtariff.pack(pady=(0, 8))
+
+        ttk.Label(left, text="Статус:").pack(anchor=tk.W)
+        self._rstatus = ttk.Combobox(
+            left, values=["Все", "active", "expired", "cancelled"],
+            state="readonly", width=26)
+        self._rstatus.set("Все")
+        self._rstatus.pack(pady=(0, 12))
 
         ttk.Button(left, text="Сформировать", command=self._gen_report).pack(
             fill=tk.X, pady=2)
@@ -1344,7 +1493,7 @@ class App:
 
         right = ttk.LabelFrame(body, text="Предпросмотр", padding=5)
         right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self._rtext = tk.Text(right, wrap=tk.NONE, font=("Consolas", 10))
+        self._rtext = tk.Text(right, wrap=tk.NONE, font=("Consolas", 10), bg="white")
         sb = ttk.Scrollbar(right, orient=tk.VERTICAL, command=self._rtext.yview)
         self._rtext.configure(yscrollcommand=sb.set)
         self._rtext.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
@@ -1357,20 +1506,34 @@ class App:
         dto = self._rto.get().strip()
         lines = [
             f"ОТЧЁТ: {rtype}",
-            f"Период: {dfrom} — {dto}",
+            f"Период: {dfrom} - {dto}",
             f"Сформирован: {datetime.now():%Y-%m-%d %H:%M}",
             "=" * 70,
         ]
 
+        tariff_name = self._rtariff.get()
+        status_f = self._rstatus.get()
+        tariff_id = self._rtariff_map.get(tariff_name) if tariff_name != "Все" else None
+
         if rtype == "Активные подписки":
-            rows = fetchall("""
-                SELECT c.full_name, t.name, s.start_date, s.end_date, s.total_price
+            q = """
+                SELECT c.full_name, t.name, s.start_date, s.end_date, s.total_price, s.status
                 FROM subscriptions s
                 JOIN clients c ON c.id = s.client_id
                 JOIN tariffs t ON t.id = s.tariff_id
-                WHERE s.status = 'active' AND s.end_date >= CURDATE()
-                ORDER BY s.end_date
-            """)
+                WHERE 1=1
+            """
+            params = []
+            if status_f == "Все":
+                q += " AND s.status = 'active' AND s.end_date >= CURDATE()"
+            else:
+                q += " AND s.status = %s"
+                params.append(status_f)
+            if tariff_id is not None:
+                q += " AND s.tariff_id = %s"
+                params.append(tariff_id)
+            q += " ORDER BY s.end_date"
+            rows = fetchall(q, params)
             lines += [
                 f"{'Клиент':<25} {'Тариф':<15} {'Начало':<12} {'Конец':<12} {'Сумма':>10}",
                 "-" * 70,
@@ -1389,15 +1552,23 @@ class App:
             lines += ["-" * 70, f"{'Итого:':<55} {total:>10.2f}"]
 
         elif rtype == "Платежи за период":
-            rows = fetchall("""
+            q = """
                 SELECT p.payment_date, c.full_name, t.name, p.amount, p.method
                 FROM payments p
                 JOIN subscriptions s ON s.id = p.subscription_id
                 JOIN clients c ON c.id = s.client_id
                 JOIN tariffs t ON t.id = s.tariff_id
                 WHERE DATE(p.payment_date) BETWEEN %s AND %s
-                ORDER BY p.payment_date
-            """, (dfrom, dto))
+            """
+            params = [dfrom, dto]
+            if tariff_id is not None:
+                q += " AND s.tariff_id = %s"
+                params.append(tariff_id)
+            if status_f != "Все":
+                q += " AND s.status = %s"
+                params.append(status_f)
+            q += " ORDER BY p.payment_date"
+            rows = fetchall(q, params)
             lines += [
                 f"{'Дата':<12} {'Клиент':<22} {'Тариф':<15} {'Сумма':>10} {'Способ':<12}",
                 "-" * 70,
@@ -1408,7 +1579,7 @@ class App:
                 pd = pd.strftime("%Y-%m-%d") if hasattr(pd, "strftime") else str(pd)[:10]
                 lines.append(
                     f"{pd:<12} {r['full_name'][:21]:<22} "
-                    f"{r['name'][:14]:<15} {float(r['amount']):>10.2f} {r['method']:<12}"
+                    f"{r['name'][:14]:<15} {float(r['amount']):>10.2f} {(r['method'] or ''):<12}"
                 )
                 total += float(r["amount"])
             lines += ["-" * 70, f"{'Итого:':<50} {total:>10.2f}"]
@@ -1467,9 +1638,5 @@ if __name__ == "__main__":
         raise SystemExit(1)
 
     root = tk.Tk()
-    try:
-        ttk.Style().theme_use("clam")
-    except Exception:
-        pass
     LoginWindow(root)
     root.mainloop()
